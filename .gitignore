@@ -1,0 +1,21 @@
+# Secrets: the key, and the proxy passwords (the guide contains them too)
+.env
+.env.*
+!.env.example
+CHIRP_GUIDE.md
+
+# Local state
+.key_started_at
+*.log
+
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Editors and macOS
+.idea/
+.vscode/
+.claude/
+.DS_Store
