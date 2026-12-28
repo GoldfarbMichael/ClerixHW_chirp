@@ -6,6 +6,7 @@ from typing import Annotated, get_origin
 from fastapi import Depends, FastAPI, Query, Request
 from pydantic import BaseModel
 
+from app.chirp import botcheck
 from app.chirp.client import ChirpClient, TransportFactory
 from app.config import Settings
 from app.errors import InvalidRequest, install_error_handlers
@@ -26,7 +27,7 @@ from app.search import SearchService
 
 
 def no_repeats(model: type[BaseModel]):
-    """Reject `media=photo&media=video`. FastAPI would silently keep only the last one."""
+    """Reject `place_id=1&place_id=2`. FastAPI would silently keep only the last one."""
     single = {n for n, f in model.model_fields.items() if get_origin(f.annotation) is not list}
 
     def check(request: Request) -> None:
@@ -38,10 +39,13 @@ def no_repeats(model: type[BaseModel]):
 
 
 def create_app(
-    settings: Settings | None = None, transport_for: TransportFactory | None = None # Only the tests use the parameters 
+    # Only the tests use the parameters
+    settings: Settings | None = None,
+    transport_for: TransportFactory | None = None,
+    bot_check=botcheck,
 ) -> FastAPI:
     settings = settings or Settings()
-    chirp = ChirpClient(settings, transport_for)
+    chirp = ChirpClient(settings, transport_for, bot_check)
     lookups = LookupService(chirp, settings)
     searches = SearchService(chirp, settings)
 
@@ -82,11 +86,10 @@ def create_app(
         proxies = chirp.pool.proxies
         resting = sum(p.is_resting for p in proxies)
         key_configured = bool(settings.tester_key.get_secret_value())
-        ready = resting < len(proxies) and (key_configured or settings.is_fake)
+        ready = resting < len(proxies) and (key_configured or bot_check is not botcheck)
         return Reply(
             data=Health(
                 status="ok" if ready else "degraded",
-                upstream="fake" if settings.is_fake else "chirp",
                 key_configured=key_configured,
                 proxies_total=len(proxies),
                 proxies_resting=resting,

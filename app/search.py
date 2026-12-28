@@ -6,13 +6,14 @@ from pydantic import ValidationError
 
 from app import cursor
 from app.cache import Cache
-from app.chirp.client import ChirpClient
+from app.chirp.client import ChirpClient, Position
 from app.chirp.parse import parse_posts
 from app.config import Settings
 from app.errors import InvalidRequest
-from app.models import Page, Post, SearchFilters, SearchQuery
+from app.models import Page, Post, SearchQuery
 
 Result = tuple[list[Post], Page]
+NEEDS_ONE_OF = {"place_id", "hashtag_id", "q"}  # Chirp refuses a search without any
 
 
 class SearchService:
@@ -22,29 +23,33 @@ class SearchService:
         self._cache: Cache[Result] = Cache(settings.search_cache_seconds, max_items=500)
 
     async def run(self, query: SearchQuery) -> tuple[Result, bool]:
-        query, chirp_cursor = _resolve(query)
-        params = query.model_dump(mode="json", exclude_defaults=True)
+        query, at = _resolve(query)
+        params = query.model_dump(exclude_defaults=True)
 
         async def load() -> Result:
-            posts, following = parse_posts(await self._chirp.search(params, chirp_cursor))
+            # Chirp expects its ids as numbers.
+            body = {k: int(v) if k.endswith("_id") else v for k, v in params.items()}
+            raw, following = await self._chirp.search(body, at)
+            posts, total = parse_posts(raw)
             next_cursor = cursor.pack(params, following) if following else None
-            return posts, Page(next_cursor=next_cursor, has_more=next_cursor is not None)
+            return posts, Page(next_cursor=next_cursor, has_more=bool(next_cursor), total=total)
 
-        key = json.dumps([params, chirp_cursor], sort_keys=True)
-        return await self._cache.get(key, load)
+        return await self._cache.get(json.dumps([params, at], sort_keys=True), load)
 
 
-def _resolve(query: SearchQuery) -> tuple[SearchQuery, str | None]:
-    """Return the search to run and Chirp's position in it, unpacking our cursor if given."""
-    chirp_cursor = None
+def _resolve(query: SearchQuery) -> tuple[SearchQuery, Position | None]:
+    """Return the search to run and its position, unpacking our cursor if one was sent."""
+    at = None
     if query.cursor:
         if query.model_dump(exclude_defaults=True).keys() != {"cursor"}:
             raise InvalidRequest("cursor: send it alone, it already holds the ids and filters")
-        params, chirp_cursor = cursor.unpack(query.cursor)
+        params, at = cursor.unpack(query.cursor)
         try:
             query = SearchQuery.model_validate(params)
         except ValidationError:
             raise InvalidRequest("cursor: not a cursor this API created") from None
-    if not query.model_dump(include=set(SearchFilters.model_fields), exclude_defaults=True):
-        raise InvalidRequest("Send at least one id or filter")
-    return query, chirp_cursor
+    if not query.model_dump(include=NEEDS_ONE_OF, exclude_defaults=True):
+        raise InvalidRequest("Send at least one of place_id, hashtag_id or q")
+    if query.since and query.until and query.since > query.until:
+        raise InvalidRequest("since: must not be later than until")
+    return query, at

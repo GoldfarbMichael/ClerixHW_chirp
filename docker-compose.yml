@@ -2,13 +2,4 @@ services:
   api:
     build: .
     ports: ["127.0.0.1:8000:8000"]
-    env_file:
-      - path: .env
-        required: false
-    environment:
-      CHIRP_BASE_URL: ${CHIRP_BASE_URL:-http://fake:9000}
-
-  # The fake Chirp. The API uses it unless CHIRP_BASE_URL is set.
-  fake:
-    build: .
-    command: uvicorn tests.fake_chirp:create_fake_chirp --factory --host 0.0.0.0 --port 9000
+    env_file: .env

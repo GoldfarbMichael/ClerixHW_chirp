@@ -19,3 +19,6 @@ __pycache__/
 .vscode/
 .claude/
 .DS_Store
+
+# Browser recordings contain the key
+*.har

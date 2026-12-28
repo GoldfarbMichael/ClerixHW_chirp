@@ -1,11 +1,9 @@
 """Settings, read from environment variables or a local .env file."""
 
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
-
-FAKE_HOSTS = {"127.0.0.1", "localhost", "fake"}
 
 
 class Settings(BaseSettings):
@@ -13,21 +11,20 @@ class Settings(BaseSettings):
 
     tester_key: SecretStr = SecretStr("")
     proxies: SecretStr = SecretStr("")
-    # The default is the fake Chirp, so the real key window never starts by accident.
-    chirp_base_url: str = "http://127.0.0.1:9000"
 
-    # Guesses until we have measured Chirp's real limits.
-    rate_per_proxy: float = 5.0
+    # Chirp's own limits per minute, from its ratelimit-* headers.
+    ip_limit: int = 90  # lookups and new sessions, per IP address
+    # Searches and bot checks, also shared by all sessions on one address. Chirp says 10, but
+    # answers the 9th and 10th with fake posts. It does the same when searches come too fast.
+    client_limit: int = 8
+    search_gap_seconds: float = 0.5
+
     proxy_rest_seconds: float = 5.0
     request_timeout_seconds: float = 10.0
     max_retries: int = 2
 
     lookup_cache_seconds: float = 600
     search_cache_seconds: float = 30
-
-    @property
-    def is_fake(self) -> bool:
-        return urlsplit(self.chirp_base_url).hostname in FAKE_HOSTS
 
     def proxy_urls(self) -> list[str]:
         return [

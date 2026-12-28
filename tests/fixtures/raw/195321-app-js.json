@@ -1,0 +1,46 @@
+{
+  "sent_at": "2026-12-27T19:53:21+02:00",
+  "request": {
+    "method": "GET",
+    "path": "/static/app.js",
+    "params": [],
+    "headers": [
+      "Referer=https://chirp.clerix.io/"
+    ],
+    "json": null,
+    "proxy": null
+  },
+  "status": 200,
+  "seconds": 0.245,
+  "headers": [
+    [
+      "content-type",
+      "application/javascript"
+    ],
+    [
+      "cache-control",
+      "no-store"
+    ],
+    [
+      "server",
+      "nginx"
+    ],
+    [
+      "date",
+      "Sun, 27 Dec 2026 17:53:21 GMT"
+    ],
+    [
+      "connection",
+      "keep-alive"
+    ],
+    [
+      "keep-alive",
+      "timeout=75"
+    ],
+    [
+      "transfer-encoding",
+      "chunked"
+    ]
+  ],
+  "body": "(() => {\n  const $ = (id) => document.getElementById(id);\n  const st = { token: null, script: null, seq: 0, validUntil: 0, cursor: null, params: null, busy: null };\n\n  async function raw(method, path, { body, signed } = {}) {\n    const headers = {};\n    const tk = new URLSearchParams(location.search).get('t') || sessionStorage.getItem('tk');\n    if (tk) { sessionStorage.setItem('tk', tk); headers['x-tester'] = tk; }\n    if (st.token) headers['x-session'] = st.token;\n    if (signed && st.script) {\n      const ts = String(Date.now()), seq = String(++st.seq);\n      headers['x-ts'] = ts; headers['x-seq'] = seq; if (st.script.edge) headers['x-edge-key'] = st.script.edge;\n      headers['x-sig'] = st.script.sign(method, path, ts, seq, st.token);\n    }\n    if (body) headers['content-type'] = 'application/json';\n    return fetch(path, { method, headers, body: body ? JSON.stringify(body) : undefined });\n  }\n\n  async function ensure() {\n    if (st.busy) return st.busy;\n    if (st.token && st.script && Date.now() < st.validUntil - 20000) return;\n    st.busy = (async () => {\n      if (!st.token) {\n        const r = await raw('POST', '/api/v1/session');\n        st.token = (await r.json()).token; st.script = null;\n      }\n      const boot = await raw('GET', '/api/v1/boot');\n      if (boot.status === 401) { st.token = null; st.busy = null; return ensure(); }\n      if (!boot.ok) { st.busy = null; throw new Error(boot.status === 429 ? 'Rate limited — try again in a minute' : 'Blocked (' + boot.status + ')'); }\n      st.script = (0, eval)(await boot.text());\n      const ch = await (await raw('GET', '/api/v1/challenge')).json();\n      const pow = st.script.pow(ch.nonce, ch.bits);\n      const device = st.script.device();\n      const proof = st.script.proof(ch.nonce, pow, device);\n      const v = await (await raw('POST', '/api/v1/validate', { body: { nonce: ch.nonce, pow, proof, device }, signed: true })).json();\n      st.validUntil = Date.now() + v.ttlMs;\n    })();\n    try { await st.busy; } finally { st.busy = null; }\n  }\n\n  async function call(method, path, body) {\n    await ensure();\n    let r = await raw(method, path, { body, signed: true });\n    if (r.status === 401) { st.token = null; await ensure(); r = await raw(method, path, { body, signed: true }); }\n    if (r.status === 429) throw new Error('slow down');\n    if ((r.headers.get('content-type') || '').includes('protobuf')) return st.script.decode(new Uint8Array(await r.arrayBuffer()), path.includes('typeahead') ? 'TA' : 'Resp');\n    return r.json();\n  }\n\n  const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;' })[c]);\n  function render(items, append) {\n    const html = items.map((p) => `<div class=\"post\"><div><span class=\"who\">@${esc(p.author.handle)}</span> <span class=\"muted\">${new Date(p.created_at * 1000).toLocaleDateString()}${p.place ? ' · ' + esc(p.place.name) : ''}</span></div>\n      <div>${esc(p.text).replace(/#(\\w+)/g, '<span class=\"tag\">#$1</span>')}</div>\n      <div class=\"meta\"><span>♥ ${p.likes}</span><span>↩ ${p.replies}</span>${p.reposts !== undefined ? `<span>⟲ ${p.reposts}</span>` : ''}</div></div>`).join('');\n    if (append) $('list').insertAdjacentHTML('beforeend', html); else $('list').innerHTML = html;\n  }\n\n  async function search(params, append) {\n    st.params = params;\n    $('status').textContent = 'Searching…';\n    try {\n      const d = await call('POST', '/api/v1/search/posts', { ...params, cursor: append ? st.cursor : undefined });\n      st.cursor = d.next_cursor;\n      render(d.items, append);\n      $('more').style.display = d.next_cursor ? '' : 'none';\n      $('status').textContent = d.total !== undefined ? `${d.total} posts` : `${$('list').children.length} posts shown`;\n    } catch (e) { $('status').textContent = e.message; }\n  }\n\n  let timer;\n  $('q').addEventListener('input', () => {\n    clearTimeout(timer);\n    const q = $('q').value.trim().replace(/^#/, '');\n    if (!q) { $('sugg').style.display = 'none'; return; }\n    timer = setTimeout(async () => {\n      try {\n        const { items } = await call('GET', '/api/v1/typeahead?q=' + encodeURIComponent(q));\n        $('sugg').innerHTML = items.map((i, n) => `<div data-n=\"${n}\"><span>${esc(i.label)}</span><span class=\"muted\">${i.type}${i.count !== undefined ? ' · ' + i.count : ''}</span></div>`).join('');\n        $('sugg').style.display = items.length ? 'block' : 'none';\n        $('sugg').onclick = (e) => {\n          const el = e.target.closest('[data-n]'); if (!el) return;\n          const it = items[+el.dataset.n]; $('sugg').style.display = 'none';\n          if (it.type === 'place') search({ place_id: it.id }); else if (it.type === 'hashtag') search({ hashtag_id: it.id }); else search({ q: it.label.replace('@', '') });\n        };\n      } catch {}\n    }, 220);\n  });\n  $('q').addEventListener('keydown', (e) => { if (e.key === 'Enter') { $('sugg').style.display = 'none'; search({ q: $('q').value.trim() }); } });\n  $('more').onclick = () => search(st.params, true);\n})();\n"
+}

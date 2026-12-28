@@ -11,6 +11,11 @@ class Cache[T]:
         self._max_items = max_items
         self._saved: OrderedDict[str, tuple[float, T]] = OrderedDict()
 
+    def peek(self, key: str) -> T | None:
+        """Return the value if it is saved and still fresh."""
+        saved = self._saved.get(key)
+        return saved[1] if saved and saved[0] > time.monotonic() else None
+
     async def get(self, key: str, load: Callable[[], Awaitable[T]]) -> tuple[T, bool]:
         """Return the value and whether it was already saved. Failures are never saved."""
         saved = self._saved.get(key)

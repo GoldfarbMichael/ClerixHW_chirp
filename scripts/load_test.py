@@ -1,9 +1,9 @@
 """Checks 20 lookups and 5 searches per second, every one different so the cache can't help.
 
-    python -m scripts.load_test              in memory, against the fake Chirp
-    python -m scripts.load_test --url http://127.0.0.1:8000      against a running server
+    python -m scripts.load_test                      in memory, against the fake Chirp
+    python -m scripts.load_test --url http://127.0.0.1:8000 --live      the real thing
 
-It refuses to load a server that is connected to the real Chirp unless you add --live.
+With --url the requests reach the real Chirp and use up its limits, so it also needs --live.
 """
 
 import argparse
@@ -14,26 +14,15 @@ import time
 
 import httpx
 
-from app.config import Settings
-from app.main import create_app
-from tests.fake_chirp import PEOPLE, PLACES, TAGS, create_fake_chirp
+from tests.demo import create_demo
+from tests.fake_chirp import PLACES, create_fake_chirp
 
 LOOKUPS, SEARCHES = 20, 5
 
 
 def in_memory_api() -> httpx.AsyncBaseTransport:
-    """Our API over a fake Chirp that answers in 0.3 s and allows 5 requests/s per IP."""
-    fake = create_fake_chirp(per_ip_limit=5, delay=0.3)
-    # 4 per second leaves room below the fake's limit, because requests don't land evenly.
-    settings = Settings(_env_file=None, tester_key="", proxies="", rate_per_proxy=4)
-    app = create_app(settings, lambda p: httpx.ASGITransport(fake, client=(p.name, 1)))
-    return httpx.ASGITransport(app)
-
-
-def search_params(n: int) -> dict:
-    names = [list(d) for d in (PLACES, TAGS, PEOPLE)]
-    place, tag, person = (ids[n // 3**i % 3] for i, ids in enumerate(names))
-    return {"place_id": place, "hashtag_id": tag, "person_id": person, "limit": 1 + n % 50}
+    """Our API over a fake Chirp that has the real limits and answers in 0.3 seconds."""
+    return httpx.ASGITransport(create_demo(create_fake_chirp(delay=0.3)))
 
 
 async def send(api, results, started, at, path, params):
@@ -66,22 +55,21 @@ async def main() -> int:
     parser.add_argument("--seconds", type=int, default=20)
     parser.add_argument("--live", action="store_true", help="allow load on the real Chirp")
     args = parser.parse_args()
+    if args.url and not args.live:
+        parser.error("--url sends real load to Chirp. Add --live to continue.")
 
     where = {"base_url": args.url} if args.url else {
         "base_url": "http://api", "transport": in_memory_api()
     }
     async with httpx.AsyncClient(timeout=60, trust_env=False, **where) as api:
-        health = (await api.get("/health")).json()["data"]
-        if health["upstream"] != "fake" and not args.live:
-            print("This server is connected to the real Chirp. Add --live to continue.")
-            return 2
         lookups, searches, started = [], [], time.monotonic()
-        run = int(time.time())  # makes lookups different between runs too
+        run = int(time.time())  # makes lookups different between runs too, and none starts with another
         jobs = [
-            send(api, lookups, started, n / LOOKUPS, "/v1/lookup", {"q": f"paris {run} {n}"})
+            send(api, lookups, started, n / LOOKUPS, "/v1/lookup", {"q": f"{n:04} {run}"})
             for n in range(LOOKUPS * args.seconds)
         ] + [
-            send(api, searches, started, n / SEARCHES, "/v1/search", search_params(n))
+            send(api, searches, started, n / SEARCHES, "/v1/search",
+                 {"place_id": list(PLACES)[n % 3], "q": f"number {run} {n}"})
             for n in range(SEARCHES * args.seconds)
         ]
         await asyncio.gather(*jobs)

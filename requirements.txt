@@ -3,3 +3,5 @@ uvicorn==0.58.0
 httpx==0.29.0
 pydantic==2.14.4
 pydantic-settings==2.16.4
+mini-racer==0.14.1
+curl_cffi==0.17.1

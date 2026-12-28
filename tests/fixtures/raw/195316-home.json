@@ -1,0 +1,44 @@
+{
+  "sent_at": "2026-12-27T19:53:16+02:00",
+  "request": {
+    "method": "GET",
+    "path": "/",
+    "params": [],
+    "headers": [],
+    "json": null,
+    "proxy": null
+  },
+  "status": 200,
+  "seconds": 1.384,
+  "headers": [
+    [
+      "content-type",
+      "text/html"
+    ],
+    [
+      "cache-control",
+      "no-store"
+    ],
+    [
+      "server",
+      "nginx"
+    ],
+    [
+      "date",
+      "Sun, 27 Dec 2026 17:53:16 GMT"
+    ],
+    [
+      "connection",
+      "keep-alive"
+    ],
+    [
+      "keep-alive",
+      "timeout=75"
+    ],
+    [
+      "transfer-encoding",
+      "chunked"
+    ]
+  ],
+  "body": "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>Chirp – search</title>\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<style>\n  :root { --ink:#16181c; --mute:#6b7280; --line:#e5e7eb; --bg:#f7f7f5; --acc:#2563eb; }\n  * { box-sizing: border-box; }\n  body { font: 15px/1.45 system-ui, sans-serif; margin: 0; background: var(--bg); color: var(--ink); }\n  header { background:#fff; border-bottom:1px solid var(--line); padding:12px 20px; display:flex; gap:16px; align-items:center; position:sticky; top:0; z-index:2; }\n  .logo { font-weight:700; letter-spacing:-.02em; }\n  .search { position:relative; flex:1; max-width:520px; }\n  input[type=search] { width:100%; padding:9px 12px; border:1px solid var(--line); border-radius:8px; font:inherit; }\n  #sugg { position:absolute; left:0; right:0; top:100%; background:#fff; border:1px solid var(--line); border-radius:8px; margin-top:4px; display:none; overflow:hidden; }\n  #sugg div { padding:8px 12px; cursor:pointer; display:flex; justify-content:space-between; }\n  #sugg div:hover { background:#f1f5f9; }\n  .muted { color: var(--mute); font-size:13px; }\n  main { max-width: 680px; margin: 20px auto; padding: 0 16px; }\n  .post { background:#fff; border:1px solid var(--line); border-radius:10px; padding:12px 14px; margin-bottom:10px; }\n  .post .who { font-weight:600; }\n  .post .meta { display:flex; gap:14px; color:var(--mute); font-size:13px; margin-top:6px; }\n  button { padding:8px 14px; border:1px solid var(--line); background:#fff; border-radius:8px; cursor:pointer; font:inherit; }\n  .tag { color: var(--acc); }\n</style>\n</head>\n<body>\n<header>\n  <span class=\"logo\">chirp</span>\n  <div class=\"search\">\n    <input id=\"q\" type=\"search\" placeholder=\"Search posts, #hashtags, places\" autocomplete=\"off\">\n    <div id=\"sugg\"></div>\n  </div>\n</header>\n<main>\n  <p class=\"muted\" id=\"status\">Pick a hashtag or place to start.</p>\n  <div id=\"list\"></div>\n  <p><button id=\"more\" style=\"display:none\">Load more</button></p>\n  <a href=\"/api/v1/users/all\" style=\"display:none\" aria-hidden=\"true\" tabindex=\"-1\">all users</a>\n</main>\n<script src=\"/static/app.js\"></script>\n</body>\n</html>\n"
+}

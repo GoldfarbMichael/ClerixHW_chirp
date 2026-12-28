@@ -1,23 +1,58 @@
-"""The proxy pool: spreads requests, paces each proxy and rests the ones that fail."""
+"""The proxy pool: spreads requests, stays inside Chirp's limits and rests what fails."""
 
 import asyncio
 import time
+from collections import deque
 from collections.abc import Collection, Iterable
 
 from app.errors import ChirpUnavailable, TooManyRequests
 
+WINDOW_SECONDS = 61  # Chirp counts per 60 seconds; one more for requests that travel slowly
 MAX_REST_SECONDS = 300
 MAX_WAIT_SECONDS = 10
 
 
-class Proxy:
-    """One way out to Chirp. A url of None means a direct connection."""
+class Budget:
+    """At most `limit` requests in any window, and at least `gap` seconds between them."""
 
-    def __init__(self, name: str, url: str | None, rate: float):
+    def __init__(self, limit: int, gap: float = 0.0):
+        self._gap = gap
+        self._times: deque[float] = deque(maxlen=limit)  # booked moments, some in the future
+
+    @property
+    def wait_seconds(self) -> float:
+        return self._wait(self._gap)
+
+    def _wait(self, gap: float) -> float:
+        free = self._times[-1] + gap if self._times else 0.0
+        if len(self._times) == self._times.maxlen:
+            free = max(free, self._times[0] + WINDOW_SECONDS)
+        return max(0.0, free - time.monotonic())
+
+    @property
+    def used(self) -> int:
+        oldest = time.monotonic() - WINDOW_SECONDS
+        return sum(t > oldest for t in self._times)
+
+    def book(self, spaced: bool = True) -> float:
+        """Reserve the next free moment and return how long to wait for it."""
+        wait = self._wait(self._gap if spaced else 0.0)
+        self._times.append(time.monotonic() + wait)
+        return wait
+
+
+class Proxy:
+    """One way out to Chirp, with one session. A url of None means a direct connection.
+
+    `ip` counts lookups and new sessions. `client` counts searches and the three calls of each
+    bot check. Opening more sessions through the same proxy does not raise either limit.
+    """
+
+    def __init__(self, name: str, url: str | None, ip: Budget, client: Budget):
         self.name = name
         self.url = url
-        self._interval = 1 / rate
-        self._next_turn = 0.0
+        self.ip = ip
+        self.client = client
         self.resting_until = 0.0
         self.failures = 0
 
@@ -25,17 +60,9 @@ class Proxy:
     def is_resting(self) -> bool:
         return self.resting_until > time.monotonic()
 
-    @property
-    def wait_seconds(self) -> float:
-        """How long until this proxy may send its next request."""
-        return max(0.0, self._next_turn - time.monotonic(), self.resting_until - time.monotonic())
-
-    async def take_turn(self) -> None:
-        """Book the next free moment on this proxy, then wait for it."""
-        wait = self.wait_seconds
-        self._next_turn = time.monotonic() + wait + self._interval
-        if wait:
-            await asyncio.sleep(wait)
+    def wait_seconds(self, kind: str) -> float:
+        """How long until this proxy may send. `kind` is "ip" or "client"."""
+        return max(getattr(self, kind).wait_seconds, self.resting_until - time.monotonic(), 0.0)
 
 
 class ProxyPool:
@@ -43,17 +70,24 @@ class ProxyPool:
         self.proxies = list(proxies)
         self._rest_seconds = rest_seconds
 
-    async def acquire(self, avoid: Collection[Proxy] = ()) -> Proxy:
-        """Return the proxy that is free soonest, preferring ones not in `avoid`."""
+    def named(self, name: str) -> Proxy | None:
+        return next((p for p in self.proxies if p.name == name), None)
+
+    async def acquire(self, kind: str, avoid: Collection[Proxy] = (), only: Proxy | None = None):
+        """Book a request on the proxy that is free soonest, and wait for its turn."""
         while True:
             candidates = [p for p in self.proxies if p not in avoid] or self.proxies
-            proxy = min(candidates, key=lambda p: p.wait_seconds)
-            wait = proxy.wait_seconds
+            if only:
+                candidates = [only]
+            proxy = min(candidates, key=lambda p: (p.wait_seconds(kind), getattr(p, kind).used))
+            wait = proxy.wait_seconds(kind)
             if wait > MAX_WAIT_SECONDS:
                 if proxy.is_resting:
-                    raise ChirpUnavailable("Every proxy is resting after errors.", wait)
-                raise TooManyRequests("Every proxy is busy.", wait)
-            await proxy.take_turn()
+                    raise ChirpUnavailable("The proxies are resting after errors.", wait)
+                raise TooManyRequests("Chirp's limit is used up for now.", wait)
+            getattr(proxy, kind).book()
+            if wait:
+                await asyncio.sleep(wait)
             # Another request may have put this proxy to rest while we waited.
             if not proxy.is_resting:
                 return proxy
